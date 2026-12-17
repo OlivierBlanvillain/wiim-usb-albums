@@ -1,0 +1,4 @@
+node_modules/
+tests/results/
+tests/fixtures/library.json
+.DS_Store

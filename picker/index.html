@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#1c1c1c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="./manifest.webmanifest">
+<title>Music</title>
+<style>
+  :root { color-scheme: dark; --surface: #1c1c1c; --ink: #fff; --line: #383838; --active: #363636; --focus: #aaa; }
+  html { background: var(--surface); touch-action: pan-y; }
+  body { margin: 0 auto; max-width: 42rem; padding: env(safe-area-inset-top) 1rem env(safe-area-inset-bottom); color: var(--ink); font: 1.1875rem/1.35 system-ui, sans-serif; }
+  main { min-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom)); -webkit-touch-callout: none; user-select: none; }
+  h1 { box-sizing: border-box; width: fit-content; max-width: 100%; margin: 0; padding: .75rem .25rem .35rem; font-size: 1.75rem; font-weight: 700; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; -webkit-user-select: none; -webkit-touch-callout: none; }
+  ul { margin: 0; padding: 0; list-style: none; }
+  li > :is(button, a) { box-sizing: border-box; display: flex; align-items: center; min-height: 52px; width: 100%; padding: .5rem .25rem; background: transparent; color: inherit; border: 0; border-bottom: 1px solid var(--line); font: inherit; text-align: left; text-decoration: none; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  li > :is(button, a):active { background: var(--active); }
+  :is(button, a):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+  #rows { overflow-anchor: none; }
+  .albums { padding-inline-start: 1.75rem; list-style: disc; }
+  .albums a { overflow-wrap: anywhere; }
+  #status { margin: 0; padding: .75rem .25rem; }
+  #status:empty { display: none; }
+  #initial-import { margin: .5rem .25rem; }
+  dialog { width: min(22rem, calc(100% - 2rem)); box-sizing: border-box; padding: 1rem; border: 1px solid var(--line); border-radius: .75rem; background: var(--surface); color: var(--ink); }
+  dialog::backdrop { background: #0008; }
+  dialog form { display: flex; justify-content: flex-end; gap: .5rem; }
+  dialog button, #initial-import { min-height: 44px; padding: .5rem .75rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--surface); color: var(--ink); font: inherit; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="view-title">Music</h1>
+  <p id="status" role="status"></p>
+  <button type="button" id="initial-import" hidden>Choose catalogue file</button>
+  <ul id="rows" aria-label="Artists"></ul>
+</main>
+<dialog id="import-dialog" aria-label="Update catalogue">
+  <form method="dialog">
+    <button type="submit">Cancel</button>
+    <button type="button" id="choose">Choose catalogue file</button>
+    <input id="file" type="file" accept=".json,application/json" hidden>
+  </form>
+</dialog>
+<script>
+  const catalogueKey = 'wiim.catalogue.v1';
+  const lastPlayKey = 'wiim.lastPlay';
+  const albumIdPattern = /^[0-9]+(?:\$[0-9A-Fa-f]+)+$/;
+  const viewTitle = document.getElementById('view-title');
+  const rows = document.getElementById('rows');
+  const status = document.getElementById('status');
+  const initialImport = document.getElementById('initial-import');
+  const file = document.getElementById('file');
+  const importer = document.getElementById('import-dialog');
+  const artistOrder = new Intl.Collator('en', {sensitivity: 'base', numeric: true});
+  const artistButtons = new Map();
+
+  let catalogue = {};
+  let expandedArtist;
+  let touchStart;
+  let holdTimer;
+
+  function readCatalogue() {
+    try {
+      catalogue = validateCatalogue(JSON.parse(localStorage.getItem(catalogueKey) ?? '{}'));
+    } catch {
+      status.textContent = 'Touch and hold Music to replace the unreadable catalogue.';
+    }
+  }
+
+  function playbackURL(id, artist, title) {
+    const selection = encodeURIComponent(JSON.stringify({id, artist, title}));
+    return 'scriptable:///run/WiiM%20Play%20from%20Music?selection=' + selection;
+  }
+
+  function showArtists() {
+    const fragment = document.createDocumentFragment();
+    artistButtons.clear();
+    expandedArtist = undefined;
+    for (const artist of Object.keys(catalogue).sort(artistOrder.compare)) {
+      const item = document.createElement('li');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = artist;
+      button.dataset.artist = artist;
+      button.setAttribute('aria-expanded', 'false');
+      item.append(button);
+      fragment.append(item);
+      artistButtons.set(artist, button);
+    }
+    rows.replaceChildren(fragment);
+    initialImport.hidden = artistButtons.size > 0;
+  }
+
+  function toggleArtist(button) {
+    const top = button.getBoundingClientRect().top;
+    const wasExpanded = button === expandedArtist;
+    if (expandedArtist) {
+      expandedArtist.nextElementSibling.remove();
+      expandedArtist.setAttribute('aria-expanded', 'false');
+      expandedArtist = undefined;
+    }
+    if (!wasExpanded) {
+      const artist = button.dataset.artist;
+      const albums = document.createElement('ul');
+      albums.className = 'albums';
+      albums.setAttribute('aria-label', 'Albums by ' + artist);
+      for (const [title, id] of Object.entries(catalogue[artist])) {
+        const item = document.createElement('li');
+        const link = document.createElement('a');
+        link.textContent = title;
+        link.href = playbackURL(id, artist, title);
+        link.addEventListener('click', () => {
+          const offset = link.getBoundingClientRect().top;
+          try { localStorage.setItem(lastPlayKey, JSON.stringify({artist, title, offset})); } catch {}
+        });
+        item.append(link);
+        albums.append(item);
+      }
+      button.after(albums);
+      button.setAttribute('aria-expanded', 'true');
+      expandedArtist = button;
+    }
+    window.scrollBy(0, button.getBoundingClientRect().top - top);
+  }
+
+  function restoreLastPlay() {
+    let lastPlay;
+    try { lastPlay = JSON.parse(localStorage.getItem(lastPlayKey)); } catch {}
+    if (!lastPlay || !Number.isFinite(lastPlay.offset)) return;
+    const button = artistButtons.get(lastPlay.artist);
+    if (!button || !Object.hasOwn(catalogue[lastPlay.artist], lastPlay.title)) return;
+    if (button !== expandedArtist) toggleArtist(button);
+    const link = Array.from(button.nextElementSibling.querySelectorAll('a'))
+      .find(album => album.textContent === lastPlay.title);
+    window.scrollBy(0, link.getBoundingClientRect().top - lastPlay.offset);
+  }
+
+  function isObject(value) {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+  }
+
+  function validateCatalogue(data) {
+    if (!isObject(data)) throw new Error('Choose a WiiM catalogue JSON file.');
+    for (const [artist, albums] of Object.entries(data)) {
+      if (!artist.trim() || !isObject(albums) || !Object.keys(albums).length) {
+        throw new Error('The catalogue has an invalid artist or album list.');
+      }
+      for (const [title, id] of Object.entries(albums)) {
+        if (!title.trim() || typeof id !== 'string' || !albumIdPattern.test(id)) {
+          throw new Error('The catalogue has an invalid album entry.');
+        }
+      }
+    }
+    return data;
+  }
+
+  function showImporter() {
+    if (!importer.open) importer.showModal();
+  }
+
+  function cancelHold() {
+    clearTimeout(holdTimer);
+    holdTimer = undefined;
+  }
+
+  rows.addEventListener('click', event => {
+    const button = event.target.closest('button[data-artist]');
+    if (button) toggleArtist(button);
+  });
+
+  document.addEventListener('touchstart', event => {
+    cancelHold();
+    if (event.touches.length !== 1) {
+      touchStart = undefined;
+      if (event.cancelable) event.preventDefault();
+      return;
+    }
+    const { clientX: x, clientY: y } = event.touches[0];
+    touchStart = { x, y };
+    if (!importer.open && viewTitle.contains(event.target)) {
+      holdTimer = setTimeout(showImporter, 550);
+    }
+  }, { passive: false });
+  document.addEventListener('touchmove', event => {
+    if (!holdTimer || !touchStart) return;
+    const touch = event.touches[0];
+    if (Math.hypot(touch.clientX - touchStart.x, touch.clientY - touchStart.y) > 12) cancelHold();
+  }, { passive: true });
+  document.addEventListener('touchcancel', () => {
+    cancelHold();
+    touchStart = undefined;
+  });
+  document.addEventListener('touchend', event => {
+    cancelHold();
+    const start = touchStart;
+    touchStart = undefined;
+    if (!start) return;
+    if (importer.open && !importer.contains(event.target)) {
+      event.preventDefault();
+      return;
+    }
+  }, { passive: false });
+  viewTitle.addEventListener('contextmenu', event => {
+    event.preventDefault();
+    showImporter();
+  });
+  document.addEventListener('gesturestart', event => event.preventDefault(), { passive: false });
+
+  document.getElementById('choose').addEventListener('click', () => file.click());
+  initialImport.addEventListener('click', () => file.click());
+  file.addEventListener('change', async () => {
+    if (!file.files.length) return;
+    if (importer.open) importer.close();
+    try {
+      const next = validateCatalogue(JSON.parse(await file.files[0].text()));
+      localStorage.setItem(catalogueKey, JSON.stringify(next));
+      catalogue = next;
+      status.textContent = '';
+      showArtists();
+      window.scrollTo(0, 0);
+      restoreLastPlay();
+      if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
+    } catch (error) {
+      status.textContent = 'Could not import the catalogue. ' + error.message;
+    } finally {
+      file.value = '';
+    }
+  });
+
+  history.scrollRestoration = 'manual';
+  readCatalogue();
+  showArtists();
+  restoreLastPlay();
+  if (rows.firstChild) performance.mark('wiim-artists-ready');
+
+  // Let the first rows render before checking the offline shell for updates.
+  if ('serviceWorker' in navigator) {
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      navigator.serviceWorker.register('./sw.js').catch(error => console.warn('Offline setup failed', error));
+    }));
+  }
+</script>
+</body>
+</html>

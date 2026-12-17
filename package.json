@@ -1,0 +1,15 @@
+{
+  "name": "wiim-music-picker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Offline iPhone Music picker with on-device WiiM USB playback",
+  "scripts": {
+    "check": "node tools/check-syntax.cjs",
+    "test:live": "node tests/live-picker.cjs",
+    "test:playback": "node tests/live-picker.cjs --play-test",
+    "test": "node tests/library-catalogue.cjs && node tests/music-handoff.cjs"
+  },
+  "dependencies": {
+    "@xmldom/xmldom": "^0.9.12"
+  }
+}
